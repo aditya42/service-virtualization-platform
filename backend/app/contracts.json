@@ -1,0 +1,518 @@
+{
+  "payment": {
+    "request": {
+      "method": "POST",
+      "path": "/authorize",
+      "headers": {
+        "X-Channel": "web"
+      },
+      "query": {
+        "currency": "USD"
+      },
+      "json": {
+        "amount": 49.99
+      }
+    },
+    "scenarios": {
+      "success": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "status",
+              "authorizationCode"
+            ],
+            "properties": {
+              "status": {
+                "const": "APPROVED"
+              },
+              "authorizationCode": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ],
+      "decline": [
+        {
+          "status": 402,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "status",
+              "reason"
+            ],
+            "properties": {
+              "status": {
+                "const": "DECLINED"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ],
+      "timeout": [
+        {
+          "status": 504,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "const": "SIMULATED_TIMEOUT"
+              }
+            }
+          }
+        }
+      ],
+      "retry-once": [
+        {
+          "status": 503,
+          "headers": {
+            "Retry-After": "1"
+          },
+          "schema": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "const": "PROCESSOR_BUSY"
+              }
+            }
+          }
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "status",
+              "authorizationCode"
+            ],
+            "properties": {
+              "status": {
+                "const": "APPROVED"
+              },
+              "authorizationCode": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "authentication": {
+    "request": {
+      "method": "POST",
+      "path": "/session"
+    },
+    "scenarios": {
+      "valid-user": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "authenticated",
+              "userId",
+              "roles"
+            ],
+            "properties": {
+              "authenticated": {
+                "const": true
+              },
+              "userId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      ],
+      "invalid-token": [
+        {
+          "status": 401,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "authenticated",
+              "error"
+            ],
+            "properties": {
+              "authenticated": {
+                "const": false
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "inventory": {
+    "request": {
+      "method": "GET",
+      "path": "/stock/SKU-100"
+    },
+    "scenarios": {
+      "in-stock": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "sku",
+              "available",
+              "quantity"
+            ],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1
+              },
+              "available": {
+                "const": true
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ],
+      "out-of-stock": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "sku",
+              "available",
+              "quantity"
+            ],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1
+              },
+              "available": {
+                "const": false
+              },
+              "quantity": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ],
+      "depletion": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "sku",
+              "available",
+              "quantity"
+            ],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1
+              },
+              "available": {
+                "const": true
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "sku",
+              "available",
+              "quantity"
+            ],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1
+              },
+              "available": {
+                "const": true
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "sku",
+              "available",
+              "quantity"
+            ],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1
+              },
+              "available": {
+                "const": false
+              },
+              "quantity": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "shipping": {
+    "request": {
+      "method": "GET",
+      "path": "/quote"
+    },
+    "scenarios": {
+      "standard": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "method",
+              "estimatedDays",
+              "cost"
+            ],
+            "properties": {
+              "method": {
+                "type": "string",
+                "minLength": 1
+              },
+              "estimatedDays": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cost": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      ],
+      "unavailable": [
+        {
+          "status": 503,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "email": {
+    "request": {
+      "method": "POST",
+      "path": "/send"
+    },
+    "scenarios": {
+      "accepted": [
+        {
+          "status": 202,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "messageId",
+              "status"
+            ],
+            "properties": {
+              "messageId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "const": "QUEUED"
+              }
+            }
+          }
+        }
+      ],
+      "provider-error": [
+        {
+          "status": 500,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "recommendation": {
+    "request": {
+      "method": "GET",
+      "path": "/items"
+    },
+    "scenarios": {
+      "personalized": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "empty": [
+        {
+          "status": 200,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "orders": {
+    "request": {
+      "method": "POST",
+      "path": "/orders"
+    },
+    "scenarios": {
+      "created": [
+        {
+          "status": 201,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "orderId",
+              "status"
+            ],
+            "properties": {
+              "orderId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "const": "CREATED"
+              }
+            }
+          }
+        }
+      ],
+      "dependency-error": [
+        {
+          "status": 503,
+          "headers": {},
+          "schema": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

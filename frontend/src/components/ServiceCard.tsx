@@ -1,47 +1,53 @@
 import { CheckCircle2, Copy, ExternalLink, ServerCog } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { Scenario, ServiceDependency, ServiceMode } from '../types'
 import { ModeBadge } from './ModeBadge'
 
 interface Props {
   service: ServiceDependency
+  scenarios: Scenario[]
+  onEdit: (serviceId: number, scenarioId: number) => void
   onUpdated: (service: ServiceDependency) => void
 }
 
-export function ServiceCard({ service, onUpdated }: Props) {
-  const [scenarios, setScenarios] = useState<Scenario[]>([])
+export function ServiceCard({ service, scenarios, onEdit, onUpdated }: Props) {
+  const [error, setError] = useState('')
   const [mode, setMode] = useState<ServiceMode>(service.mode)
   const [scenarioId, setScenarioId] = useState<number | null>(service.active_scenario_id)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    api.scenarios(service.id).then(setScenarios).catch(console.error)
-  }, [service.id])
-
-  useEffect(() => {
     setMode(service.mode)
     setScenarioId(service.active_scenario_id)
   }, [service])
 
-  const endpoint = useMemo(() => `${window.location.origin.replace(':5173', ':8000')}/api/virtual/${service.key}`, [service.key])
+  const endpoint = api.endpoint(service.key)
+  const scenario = scenarios.find(s => s.id === scenarioId)
   const dirty = mode !== service.mode || scenarioId !== service.active_scenario_id
 
   async function save() {
     setBusy(true)
+    setError('')
     try {
       const updated = await api.activate(service.id, mode, scenarioId)
       onUpdated(updated)
+    } catch (err) {
+      setError(String(err))
     } finally {
       setBusy(false)
     }
   }
 
   async function copyEndpoint() {
-    await navigator.clipboard.writeText(endpoint)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1200)
+    try {
+      await navigator.clipboard.writeText(endpoint)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1200)
+    } catch {
+      setError(`Copy this URL manually · ${endpoint}`)
+    }
   }
 
   return (
@@ -82,7 +88,7 @@ export function ServiceCard({ service, onUpdated }: Props) {
         <option value="" disabled>Select a scenario</option>
         {scenarios.map((scenario) => (
           <option key={scenario.id} value={scenario.id}>
-            {scenario.name} · HTTP {scenario.status_code} · {scenario.delay_ms}ms
+            {scenario.name} · v{scenario.version} · HTTP {scenario.status_code}
           </option>
         ))}
       </select>
@@ -101,8 +107,12 @@ export function ServiceCard({ service, onUpdated }: Props) {
         </button>
       </div>
 
+      {error && <p role="alert">{error}</p>}
       <div className="service-card-footer">
-        <span>{service.scenario_count} scenarios</span>
+        <span>{scenario ? [scenario, ...scenario.sequence].map(s => (s.delay_ms ?? 0) + ' ms').join(' → ') : 'No scenario'}</span>
+        <button type="button" className="secondary-button" onClick={() => onEdit(service.id, scenarioId ?? 0)}>
+          {scenario ? 'Edit' : 'Create'}
+        </button>
         <button type="button" className="primary-button compact" disabled={!dirty || busy} onClick={save}>
           {busy ? 'Applying…' : 'Apply'}
         </button>

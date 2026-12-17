@@ -4,8 +4,8 @@
 import argparse
 import json
 import os
-import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE = os.getenv("SVP_URL", "http://localhost:8000/api").rstrip("/")
@@ -64,6 +64,23 @@ def activate(service_key: str, mode: str, scenario_key: str | None = None):
     print(f"endpoint: {BASE}/virtual/{updated['key']}")
 
 
+def publish(bundle, scenario_id, version):
+    host = os.getenv("WIREMOCK_URL", "http://127.0.0.1:8089").rstrip("/")
+    req = urllib.request.Request(
+        f"{host}/__admin/mappings/import",
+        data=json.dumps(bundle).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            print(f"{host}/svp/{scenario_id}/v{version}")
+    except urllib.error.HTTPError as exc:
+        raise SystemExit(f"WireMock rejected the import (HTTP {exc.code})") from exc
+    except urllib.error.URLError as exc:
+        raise SystemExit(f"WireMock unavailable at {host}") from exc
+
+
 def main():
     parser = argparse.ArgumentParser(prog="svp", description="Control virtualized dependencies")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -75,13 +92,51 @@ def main():
     real = sub.add_parser("real", help="Route to the real upstream")
     real.add_argument("service")
 
-    fault = sub.add_parser("fault", help="Inject a fault; optional scenario selects a specific fault")
+    fault = sub.add_parser(
+        "fault", help="Inject a fault; optional scenario selects a specific fault"
+    )
     fault.add_argument("service")
     fault.add_argument("scenario", nargs="?")
 
+    for name in ("versions", "restore", "reset", "wiremock"):
+        command = sub.add_parser(name)
+        command.add_argument("service")
+        command.add_argument("scenario")
+        if name == "restore":
+            command.add_argument("version", type=int)
+        if name == "reset":
+            command.add_argument("--session")
+        if name == "wiremock":
+            command.add_argument("--version", type=int)
+            command.add_argument("--export-only", action="store_true")
+    sub.add_parser("check", help="Check all contract-bound scenarios")
     sub.add_parser("list", help="List current service modes")
 
     args = parser.parse_args()
+    if args.command == "check":
+        result = call("/contracts/check")
+        print(json.dumps(result, indent=2))
+        raise SystemExit(0 if result["passed"] else 1)
+    if args.command in ("versions", "restore", "reset", "wiremock"):
+        service = find_service(args.service)
+        scenario = find_scenario(service["id"], args.scenario)
+        path = f"/scenarios/{scenario['id']}"
+        if args.command == "versions":
+            print(json.dumps(call(path + "/versions"), indent=2))
+        elif args.command == "restore":
+            route = f"{path}/versions/{args.version}/restore?expected_version={scenario['version']}"
+            print(json.dumps(call(route, "POST"), indent=2))
+        elif args.command == "reset":
+            suffix = "?" + urllib.parse.urlencode({"session": args.session}) if args.session else ""
+            print(call(path + "/reset" + suffix, "POST"))
+        else:
+            version = args.version if args.version is not None else scenario["version"]
+            bundle = call(f"{path}/wiremock?version={version}")
+            if args.export_only:
+                print(json.dumps(bundle, indent=2))
+            else:
+                publish(bundle, scenario["id"], version)
+        return
     if args.command == "mock":
         activate(args.service, "MOCK", args.scenario)
     elif args.command == "real":

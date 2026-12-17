@@ -8,3 +8,10 @@ dist/
 .idea/
 .DS_Store
 *.log
+
+*.tsbuildinfo
+*.db
+.pytest_cache/
+.ruff_cache/
+**/target/
+reports/

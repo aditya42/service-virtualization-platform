@@ -11,6 +11,13 @@ export interface Scenario {
   match_path: string
   status_code: number
   delay_ms: number
+  jitter_ms: number
+  version: number
+  match_headers: Record<string, string>
+  match_query: Record<string, string>
+  match_json: unknown
+  contract: string | null
+  sequence: Partial<Pick<Scenario, 'status_code' | 'delay_ms' | 'jitter_ms' | 'response_headers' | 'response_body' | 'fault_type'>>[]
   response_headers: Record<string, string>
   response_body: unknown
   fault_type: FaultType
@@ -37,4 +44,15 @@ export interface AuditEvent {
   action: string
   details: Record<string, unknown>
   created_at: string
+}
+
+export interface ContractReport {
+  passed: boolean
+  checked: number
+  scenarios: {
+    service: string
+    key: string
+    status: 'passed' | 'failed' | 'unbound'
+    errors: string[]
+  }[]
 }

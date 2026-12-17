@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Iterable
+import random
+import re
+from collections.abc import Iterable
 
 import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.entities import AuditEvent, FaultType, Scenario, ServiceDependency, ServiceMode
-
+from app.models.entities import AuditEvent, FaultType, ServiceDependency, ServiceMode
+from app.schemas.api import ScenarioBase
+from app.services import revisions
+from app.services.behavior import matches, resolve
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -19,11 +23,13 @@ HOP_BY_HOP_HEADERS = {
     "proxy-authenticate",
     "proxy-authorization",
     "te",
+    "trailer",
     "trailers",
     "transfer-encoding",
     "upgrade",
     "host",
     "content-length",
+    "x-svp-session",
 }
 
 
@@ -31,73 +37,64 @@ def _filtered_headers(headers: Iterable[tuple[str, str]]) -> dict[str, str]:
     return {k: v for k, v in headers if k.lower() not in HOP_BY_HOP_HEADERS}
 
 
-def _scenario_matches(scenario: Scenario, method: str, path: str) -> bool:
-    method_match = scenario.match_method == "*" or scenario.match_method.upper() == method.upper()
-    path_match = scenario.match_path == "*" or scenario.match_path == path
-    return method_match and path_match
-
-
-async def execute_virtualized_request(db: Session, service_key: str, path: str, request: Request) -> Response:
-    service = db.scalar(
-        select(ServiceDependency)
-        .where(ServiceDependency.key == service_key)
-        .options(joinedload(ServiceDependency.active_scenario))
-    )
+async def execute_virtualized_request(
+    db: Session, service_key: str, path: str, request: Request
+) -> Response:
+    body = await request.body()
+    service = db.scalar(select(ServiceDependency).where(ServiceDependency.key == service_key))
     if service is None or not service.enabled:
-        raise HTTPException(status_code=404, detail=f"Service '{service_key}' is not virtualized or is disabled")
+        raise HTTPException(404, f"Service '{service_key}' is not virtualized or is disabled")
 
     if service.mode == ServiceMode.REAL:
         if not service.real_base_url:
-            raise HTTPException(status_code=409, detail="REAL mode requires real_base_url")
+            raise HTTPException(409, "REAL mode requires real_base_url")
         return await _forward_to_real(service, path, request)
+    if service.active_scenario_id is None:
+        raise HTTPException(409, "No active scenario configured")
 
-    scenario = service.active_scenario
-    if scenario is None:
-        raise HTTPException(status_code=409, detail="No active scenario configured")
+    revision = revisions.current(db, service.active_scenario_id)
+    scenario = ScenarioBase.model_validate(revision.definition)
+    version = revision.version
+    session = request.headers.get("x-svp-session", "default")
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", session):
+        raise HTTPException(400, "Invalid X-SVP-Session")
 
-    if not _scenario_matches(scenario, request.method, f"/{path}" if path else "/"):
-        matching = db.scalar(
-            select(Scenario).where(
-                Scenario.service_id == service.id,
-                ((Scenario.match_method == "*") | (Scenario.match_method == request.method.upper())),
-                ((Scenario.match_path == "*") | (Scenario.match_path == (f"/{path}" if path else "/"))),
-            )
+    details = {
+        "mode": service.mode.value,
+        "scenario": scenario.key,
+        "version": version,
+        "method": request.method,
+        "path": path,
+    }
+    if not matches(
+        scenario, request.method, "/" + path, request.headers, request.query_params, body
+    ):
+        db.add(AuditEvent(service_key=service_key, action="NO_MATCH", details=details))
+        db.commit()
+        raise HTTPException(404, "Request did not match the active scenario")
+
+    position = revisions.next_position(db, revision, session, len(scenario.steps))
+    step = scenario.steps[position]
+    reply = resolve(step, forced_fault=scenario.key if service.mode == ServiceMode.FAULT else None)
+    delay = reply.delay + random.randint(0, reply.jitter)
+    db.add(
+        AuditEvent(
+            service_key=service_key,
+            action="VIRTUAL_REQUEST",
+            details={**details, "step": position + 1, "status": reply.status, "delay_ms": delay},
         )
-        scenario = matching or scenario
-
-    db.add(AuditEvent(
-        service_key=service.key,
-        action="VIRTUAL_REQUEST",
-        details={"mode": service.mode.value, "scenario": scenario.key, "method": request.method, "path": path},
-    ))
+    )
+    # Commit the transition and release the connection before simulating latency.
     db.commit()
+    if delay:
+        await asyncio.sleep(delay / 1000)
 
-    return await _render_scenario(service.mode, scenario)
-
-
-async def _render_scenario(mode: ServiceMode, scenario: Scenario) -> Response:
-    if scenario.delay_ms:
-        await asyncio.sleep(scenario.delay_ms / 1000)
-
-    if mode == ServiceMode.FAULT or scenario.fault_type != FaultType.NONE:
-        if mode == ServiceMode.FAULT and scenario.fault_type == FaultType.NONE:
-            return JSONResponse(
-                {"error": "SIMULATED_DEPENDENCY_FAILURE", "scenario": scenario.key},
-                status_code=503,
-                headers={"x-virtualization-fault": "generic"},
-            )
-        if scenario.fault_type == FaultType.TIMEOUT:
-            await asyncio.sleep(min(settings.request_timeout_seconds, 10.0))
-            return JSONResponse({"error": "SIMULATED_TIMEOUT"}, status_code=504)
-        if scenario.fault_type == FaultType.CONNECTION_RESET:
-            return Response(status_code=503, headers={"x-virtualization-fault": "connection-reset"})
-        if scenario.fault_type == FaultType.HTTP_ERROR:
-            return JSONResponse(scenario.response_body, status_code=scenario.status_code, headers=scenario.response_headers)
-
-    body = scenario.response_body
-    if isinstance(body, (dict, list, int, float, bool)) or body is None:
-        return JSONResponse(body, status_code=scenario.status_code, headers=scenario.response_headers)
-    return Response(str(body), status_code=scenario.status_code, headers=scenario.response_headers)
+    headers = {**reply.headers, "X-SVP-Version": str(version), "X-SVP-Step": str(position + 1)}
+    if reply.status in (204, 205, 304) or step.fault_type == FaultType.CONNECTION_RESET:
+        return Response(status_code=reply.status, headers=headers)
+    if isinstance(reply.body, str):
+        return Response(reply.body, status_code=reply.status, headers=headers)
+    return JSONResponse(reply.body, status_code=reply.status, headers=headers)
 
 
 async def _forward_to_real(service: ServiceDependency, path: str, request: Request) -> Response:
@@ -106,7 +103,9 @@ async def _forward_to_real(service: ServiceDependency, path: str, request: Reque
     if request.url.query:
         target += f"?{request.url.query}"
 
-    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=False) as client:
+    async with httpx.AsyncClient(
+        timeout=settings.request_timeout_seconds, follow_redirects=False
+    ) as client:
         try:
             upstream = await client.request(
                 request.method,
@@ -122,6 +121,8 @@ async def _forward_to_real(service: ServiceDependency, path: str, request: Reque
     return Response(
         content=upstream.content,
         status_code=upstream.status_code,
-        headers=_filtered_headers(upstream.headers.items()),
+        headers=_filtered_headers(
+            (k, v) for k, v in upstream.headers.items() if k.lower() != "content-encoding"
+        ),
         media_type=upstream.headers.get("content-type"),
     )

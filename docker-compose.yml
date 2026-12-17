@@ -1,4 +1,10 @@
 services:
+  wiremock:
+    image: wiremock/wiremock:3.13.1
+    command: ["--no-request-journal"]
+    ports:
+      - "127.0.0.1:8089:8080"
+
   postgres:
     image: postgres:17-alpine
     environment:
@@ -6,7 +12,7 @@ services:
       POSTGRES_USER: svp
       POSTGRES_PASSWORD: svp
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - svp_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +28,7 @@ services:
       CORS_ORIGINS: http://localhost:5173,http://localhost:8080
       REQUEST_TIMEOUT_SECONDS: 3
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -35,7 +41,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       backend:
         condition: service_healthy

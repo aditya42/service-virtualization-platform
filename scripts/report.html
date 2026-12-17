@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Service virtualization · Verification report</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f3f6fb; color: #172d47; font: 15px/1.5 system-ui,sans-serif }
+main { margin: auto; max-width: 1060px; padding: 30px 24px 60px }
+header { color: white; padding: 30px; background: #102947; border-radius: 15px; border-top: 5px solid #20b298 }
+header div, footer, li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+header div { color: #a5c3de; font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .1em }
+h1 { font-size: clamp(26px,5vw,39px); line-height: 1.12; letter-spacing: -.035em; margin: 23px 0 12px }
+header p { color: #d3e4f6; margin: 0 }
+h2 { font-size: 20px; margin: 28px 0 8px; letter-spacing: -.02em }
+details, .table { border-radius: 12px; background: white; border: 1px solid #d4e0ed; margin: 12px 0 }
+summary { cursor: pointer; padding: 16px 20px; font-weight: 600 }
+summary b { float: right; color: #204daa; font-size: 20px; font-variant-numeric: tabular-nums }
+small { display: block; color: #546779; font-size: 13px; font-weight: 400 }
+ol { padding: 0 20px; margin: 0 }
+li { border-top: 1px solid #eef1f5; padding: 10px 0; font-size: 14px }
+code { overflow-wrap: anywhere }
+.table { overflow: auto }
+table { border-collapse: collapse; width: 100%; white-space: nowrap; text-align: left; font-size: 14px }
+th { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; color: #425b78; background: #e7eff9 }
+td, th { padding: 11px 18px; border-bottom: 1px solid #e8eff6 }
+td:first-child { text-transform: capitalize }
+tr:last-child td { border: none }
+.ok, .bad { display: inline-block; padding: 4px 10px; font: 700 11px/1.5 system-ui; letter-spacing: .06em; border-radius: 5px }
+.ok { color: #095945; background: #c9f6e4 }
+.bad { color: #8b1631; background: #ffe3e5 }
+footer { margin-top: 25px; font-size: 13px; color: #465c72 }
+a { color: #2658aa }
+@media (max-width: 600px) { main { padding: 12px } header { padding: 21px } summary { padding: 14px } summary b { font-size: 16px } }
+@media print { body { background: white } main { padding: 0 } tr { break-inside: avoid } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<div>Service virtualization {{verdict}}</div>
+<h1>Verification report</h1>
+<p>{{summary}}</p>
+</header>
+<h2>Test results</h2>
+<small>Expand a suite to inspect individual results. Times sum the durations recorded by each test runner.</small>
+{{cards}}
+<h2>Scenario contracts</h2>
+<small>The catalog checks request examples, HTTP status, required headers and JSON schemas. Each arrow marks a subsequent call.</small>
+{{warning}}
+<div class="table">
+<table>
+<thead><tr><th>Service</th><th>Scenario</th><th>Revision</th><th>Expected HTTP</th><th>Contract</th></tr></thead>
+<tbody>{{rows}}</tbody>
+</table>
+</div>
+<footer><span>{{stamp}}</span>{{source}}</footer>
+</main>
+</body>
+</html>

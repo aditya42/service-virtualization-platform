@@ -5,11 +5,14 @@ import { Architecture } from './components/Architecture'
 import { AuditTable } from './components/AuditTable'
 import { ServiceCard } from './components/ServiceCard'
 import { ScenarioStudio } from './components/ScenarioStudio'
-import type { AuditEvent, ServiceDependency } from './types'
+import type { AuditEvent, ContractReport, Scenario, ServiceDependency } from './types'
 import './styles.css'
 
 export default function App() {
   const [services, setServices] = useState<ServiceDependency[]>([])
+  const [scenarios, setScenarios] = useState<Scenario[]>([])
+  const [contracts, setContracts] = useState<ContractReport>()
+  const [selection, select] = useState<{ serviceId: number, scenarioId: number }>()
   const [events, setEvents] = useState<AuditEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -18,7 +21,10 @@ export default function App() {
     setLoading(true)
     setError('')
     try {
-      const [serviceData, auditData] = await Promise.all([api.services(), api.audit()])
+      const [serviceData, auditData, report] = await Promise.all([api.services(), api.audit(), api.check()])
+      const groups = await Promise.all(serviceData.map(s => api.scenarios(s.id)))
+      setScenarios(groups.flat())
+      setContracts(report)
       setServices(serviceData)
       setEvents(auditData)
     } catch (err) {
@@ -39,8 +45,16 @@ export default function App() {
 
   function updateService(updated: ServiceDependency) {
     setServices((current) => current.map((service) => service.id === updated.id ? updated : service))
-    void api.audit().then(setEvents)
+    void api.audit().then(setEvents).catch(err => setError(String(err)))
   }
+
+  function edit(serviceId: number, scenarioId: number) {
+    select({serviceId, scenarioId})
+    document.getElementById('studio')?.scrollIntoView({block: 'start'})
+  }
+
+  const unbound = contracts?.scenarios.filter(s => s.status === 'unbound').length ?? 0
+  const failures = contracts?.scenarios.filter(s => s.status === 'failed') ?? []
 
   return (
     <div className="app-shell">
@@ -51,7 +65,7 @@ export default function App() {
           <span>Developer Quality Platform</span>
         </div>
         <div className="topbar-right">
-          <span className="health"><span className="health-dot" /> Platform online</span>
+          {!error && <span className="health"><span className="health-dot" />{loading ? "Refreshing…" : "Platform online"}</span>}
           <button type="button" className="secondary-button" onClick={() => void load()}><RefreshCw size={15} /> Refresh</button>
         </div>
       </header>
@@ -59,15 +73,17 @@ export default function App() {
       <main>
         <section className="hero">
           <div>
-            <p className="eyebrow">Dependency control plane</p>
-            <h1>Keep development moving when downstream services are not ready.</h1>
-            <p className="hero-copy">Route each dependency to a real upstream, a deterministic mock scenario, or an injected failure without changing application code.</p>
+            <p className="eyebrow">Service virtualization</p>
+            <h1>Dependency control</h1>
+            <p className="hero-copy">Choose how each dependency responds. Use the scenario editor to change latency, model a retry or replay a saved version.</p>
           </div>
           <div className="command-card">
-            <span>Example developer workflow</span>
-            <code>$ mock payment decline</code>
-            <code>$ mock inventory out-of-stock</code>
-            <code>$ mock payment timeout</code>
+            <span>Contract checks</span>
+            <strong className={failures.length ? 'warning' : 'success'}>
+              {contracts ? `${contracts.checked - failures.length} of ${contracts.checked} passing` : 'Awaiting results'}
+            </strong>
+            {contracts && <p>{unbound ? `${unbound} scenarios without a contract` : 'All scenarios have a contract'}</p>}
+            {failures.map(s => <p key={s.service+'/'+s.key} className="warning">{s.service}/{s.key} · {s.errors.join(' · ')}</p>)}
           </div>
         </section>
 
@@ -86,10 +102,15 @@ export default function App() {
         </section>
 
         <section className="service-grid">
-          {services.map((service) => <ServiceCard key={service.id} service={service} onUpdated={updateService} />)}
+          {services.map((service) => <ServiceCard key={service.id} service={service} scenarios={scenarios.filter(s => s.service_id === service.id)} onEdit={edit} onUpdated={updateService} />)}
         </section>
 
-        <ScenarioStudio services={services} onCreated={() => void load()} />
+        <ScenarioStudio key={selection ? selection.serviceId + '-' + selection.scenarioId : 'initial'} services={services} scenarios={scenarios} selection={selection}
+          onSelect={(serviceId, scenarioId) => select({serviceId, scenarioId})}
+          onSaved={async (saved) => {
+            await load()
+            if (saved) select({serviceId: saved.service_id, scenarioId: saved.id})
+          }} />
         <Architecture />
         <AuditTable events={events} />
       </main>
