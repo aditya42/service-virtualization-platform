@@ -115,3 +115,71 @@ def test_cli_versioned_import_and_restore(client):
     assert restored["delay_ms"] == original["delay_ms"]
     assert restored["version"] == version + 2
     assert json.loads(svp("check"))["passed"]
+
+
+def test_payment_recovery(client):
+    import time
+    from uuid import uuid4
+
+    from payment_probe import PaymentProbe
+
+    service = next(s for s in checked(client.get(API + "/services")) if s["key"] == "payment")
+    route = f"{API}/services/{service['id']}"
+    cases = {s["key"]: s for s in checked(client.get(route + "/scenarios"))}
+
+    def activate(key):
+        checked(client.post(route + "/activate", json={"mode": "MOCK", "scenario_id": cases[key]["id"]}))
+
+    probe = PaymentProbe(client, API)
+    key = str(uuid4())
+    activate("timeout")
+    assert probe.authorize(key) == "PENDING"
+    assert probe.history == ["timeout"] * 3
+    assert probe.authorize(str(uuid4())) == "PENDING"
+    assert len(probe.history) == 3
+    assert not probe.receipts
+
+    # One half-open call can still fail. The next attempt must wait again.
+    time.sleep(2.05)
+    assert probe.authorize(key) == "PENDING"
+    assert len(probe.history) == 4
+    activate("success")
+    start = time.monotonic()
+    time.sleep(2.05)
+    assert probe.authorize(key) == "APPROVED"
+    recovery_ms = round((time.monotonic() - start) * 1000)
+    assert probe.open_until is None and recovery_ms < 5000
+    assert probe.authorize(key) == "APPROVED"
+    assert probe.history == ["timeout"] * 4 + [200]
+    assert probe.receipts == {key: "APPROVED"}
+
+    activate("decline")
+    assert probe.authorize(str(uuid4())) == "DECLINED"
+    assert probe.history[5:] == [402]
+    activate("retry-once")
+    start = time.monotonic()
+    assert probe.authorize(str(uuid4())) == "APPROVED"
+    assert time.monotonic() - start >= 1
+    assert probe.history[6:] == [503, 200]
+
+    # Force a slow successful reply, independent of the explicit TIMEOUT fault.
+    case = cases["success"]
+    url = f"{API}/scenarios/{case['id']}"
+    updated = checked(client.patch(url, json={"expected_version": case["version"], "delay_ms": 1200}))
+    slow = PaymentProbe(client, API)
+    session = str(uuid4())
+    try:
+        activate("success")
+        assert slow.authorize(session) == "PENDING"
+        assert slow.history == ["timeout"] * 3
+    finally:
+        checked(client.patch(url, json={"expected_version": updated["version"], "delay_ms": case["delay_ms"]}))
+    time.sleep(2.05)
+    assert slow.authorize(session) == "APPROVED"
+    assert slow.history[-1] == 200
+    evidence = Path("reports/payment-recovery.json")
+    evidence.parent.mkdir(exist_ok=True)
+    evidence.write_text(json.dumps({
+        "recoveryMs": recovery_ms, "attempts": probe.history, "latencyAttempts": slow.history,
+        "checkoutDecisions": len(probe.receipts), "slowCheckoutDecisions": len(slow.receipts),
+    }, indent=2) + "\n")

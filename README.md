@@ -109,3 +109,17 @@ docker compose -p svp-check down --volumes
 [GitHub Actions](https://github.com/aditya42/service-virtualization-platform/actions/workflows/quality.yml) runs the checks for pull requests, pushes to `main` and manual runs. Download `virtualization-evidence` for the self-contained HTML report, JUnit XML, contract results and a WireMock import. The report requires all three suites, zero failed or skipped tests and complete seeded contract coverage on the clean stack.
 
 See [architecture and API reference](ARCHITECTURE.md) for request rules, failure modes, upgrade behavior and deployment limits.
+
+## Payment resilience
+
+Run `make integration` on the disposable lab above. The payment probe uses a fixed
+synthetic checkout, a 500 ms read timeout and three attempts. It keeps the same
+idempotency key and session on retry, respects the seeded one-second Retry-After,
+and never retries a decline. A failed budget opens the circuit for two seconds.
+One half-open request can close it or reopen it. Unknown outcomes stay PENDING.
+
+The integration test exercises both a simulated timeout and a delayed HTTP 200,
+restores the delay, and checks that a repeated checkout reuses the cached decision.
+See reports/payment-recovery.json in virtualization-evidence for attempts and time
+from processor restoration to approval, including cooldown. This is a sequential,
+in-memory client simulation. It cannot guarantee deduplication at a real processor.
